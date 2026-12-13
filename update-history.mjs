@@ -1,5 +1,7 @@
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 
 const games=[
   {id:'nacional',slug:'loteria-nacional',name:'Lotería Nacional',kind:'Billete'},
@@ -10,6 +12,7 @@ const games=[
   {id:'gordo',slug:'el-gordo-de-la-primitiva',name:'El Gordo de la Primitiva',kind:'Combinación'}
 ];
 const months={ene:'01',feb:'02',mar:'03',abr:'04',may:'05',jun:'06',jul:'07',ago:'08',sep:'09',oct:'10',nov:'11',dic:'12'};
+const execFileAsync=promisify(execFile);
 const sandbox={window:{}};
 vm.runInNewContext(await fs.readFile(new URL('./history-data.js',import.meta.url),'utf8'),sandbox);
 const history=sandbox.window.HISTORY_DATA;
@@ -38,11 +41,26 @@ function parsePage(html,g){
 function merge(records){const unique=new Map(records.map(r=>[`${r.date}|${r.draw}`,r]));return [...unique.values()].sort((a,b)=>b.date.localeCompare(a.date)||a.draw.localeCompare(b.draw));}
 
 const year=new Date().getFullYear();let checked=0,added=0;const failures=[];
+async function fetchPage(url){
+  try{
+    const response=await fetch(url,{headers:{'User-Agent':'Mozilla/5.0 (compatible; LaSuerteHistorico/1.0)'},signal:AbortSignal.timeout(25000)});
+    if(!response.ok)throw new Error(`HTTP ${response.status}`);
+    return await response.text();
+  }catch(fetchError){
+    try{
+      const {stdout}=await execFileAsync('curl',['--fail','--silent','--show-error','--location','--max-time','35','--user-agent','Mozilla/5.0 (compatible; LaSuerteHistorico/1.0)',url],{maxBuffer:12*1024*1024});
+      if(stdout.trim())return stdout;
+      throw new Error('Respuesta vacía');
+    }catch(curlError){
+      const detail=fetchError.cause?.code||fetchError.cause?.message||fetchError.message;
+      throw new Error(`fetch: ${detail}; curl: ${curlError.message}`);
+    }
+  }
+}
 await Promise.all(games.map(async g=>{
   try{
-    const response=await fetch(`https://resultados-de-loteria.com/${g.slug}/resultados/${year}`,{headers:{'User-Agent':'Mozilla/5.0 (compatible; LaSuerteHistorico/1.0)'},signal:AbortSignal.timeout(25000)});
-    if(!response.ok)throw new Error(`HTTP ${response.status}`);
-    const records=parsePage(await response.text(),g);if(!records.length)throw new Error('No se encontraron resultados');checked++;
+    const html=await fetchPage(`https://resultados-de-loteria.com/${g.slug}/resultados/${year}`);
+    const records=parsePage(html,g);if(!records.length)throw new Error('No se encontraron resultados');checked++;
     let target=history.find(x=>x.id===g.id);if(!target){target={id:g.id,name:g.name,kind:g.kind,records:[]};history.push(target)}
     const before=target.records.length;target.records=merge([...target.records,...records]);added+=target.records.length-before;
   }catch(error){failures.push(`${g.name}: ${error.message}`)}
