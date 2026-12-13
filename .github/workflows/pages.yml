@@ -31,6 +31,7 @@ jobs:
           node-version: 22
       - name: Actualizar histórico desde fuentes públicas
         run: node update-history.mjs
+        continue-on-error: true
       - name: Guardar nuevos resultados
         run: |
           git config user.name 'github-actions[bot]'
