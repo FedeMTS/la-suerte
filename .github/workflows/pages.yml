@@ -43,6 +43,8 @@ jobs:
           fi
       - name: Configurar GitHub Pages
         uses: actions/configure-pages@v5
+        with:
+          enablement: true
       - name: Preparar archivos públicos
         run: |
           mkdir -p public
